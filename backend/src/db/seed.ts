@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { pool, withTransaction } from '../config/db';
 import { runMigrations } from './migrate';
 
-async function seed() {
+export async function seed() {
   await runMigrations();
 
   const existing = await pool.query('SELECT COUNT(*)::int AS count FROM users');
@@ -518,13 +518,15 @@ async function seed() {
   console.log('Seeded realistic Find Worker marketplace data successfully.');
 }
 
-seed()
-  .then(async () => {
-    await pool.end();
-    process.exit(0);
-  })
-  .catch(async (err) => {
-    console.error('Seed failed:', err);
-    await pool.end();
-    process.exit(1);
-  });
+if (require.main === module) {
+  seed()
+    .then(async () => {
+      await pool.end();
+      process.exit(0);
+    })
+    .catch(async (err) => {
+      console.error('Seed failed:', err);
+      await pool.end();
+      process.exit(1);
+    });
+}

@@ -19,7 +19,7 @@ services:
       - key: JWT_REFRESH_SECRET
         generateValue: true
       - key: CLIENT_ORIGIN
-        sync: false
+        value: "*"
 
 databases:
   - name: find-worker-db

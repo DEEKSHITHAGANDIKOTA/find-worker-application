@@ -2,10 +2,12 @@ import http from 'http';
 import { app } from './app';
 import { env } from './config/env';
 import { runMigrations } from './db/migrate';
+import { seed } from './db/seed';
 import { initSocket } from './services/socket.service';
 
 async function bootstrap() {
   await runMigrations();
+  await seed();
 
   const server = http.createServer(app);
   initSocket(server);

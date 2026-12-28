@@ -17,9 +17,10 @@ import notificationRoutes from './routes/notification.routes';
 export const app = express();
 
 app.use(helmet());
+const origins = env.CLIENT_ORIGIN.split(',').map((s) => s.trim());
 app.use(
   cors({
-    origin: env.CLIENT_ORIGIN.split(',').map((s) => s.trim()),
+    origin: origins.includes('*') ? true : origins,
     credentials: true,
   })
 );
