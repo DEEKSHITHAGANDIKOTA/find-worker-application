@@ -164,4 +164,19 @@ describe('Find Worker End-to-End API Integration Tests', () => {
     expect(paidRes.status).toBe(200);
     expect(paidRes.body.wageEntry.payment_status).toBe('PAID');
   });
+
+  it('searches workers and jobs with geo coordinates even when maxDistanceKm is omitted', async () => {
+    const workerRes = await request(app).get(
+      '/api/workers?maxWage=1200&availableToday=false&verifiedOnly=false&lat=17.4401&lng=78.3489'
+    );
+    expect(workerRes.status).toBe(200);
+    expect(Array.isArray(workerRes.body.items)).toBe(true);
+    expect(workerRes.body.total).toBeGreaterThanOrEqual(2);
+
+    const authJobsRes = await request(app)
+      .get('/api/jobs?lat=17.4401&lng=78.3489')
+      .set('Authorization', `Bearer ${worker1Token}`);
+    expect(authJobsRes.status).toBe(200);
+    expect(Array.isArray(authJobsRes.body.items)).toBe(true);
+  });
 });

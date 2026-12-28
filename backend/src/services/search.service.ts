@@ -37,6 +37,22 @@ function cacheKey(prefix: string, obj: object): string {
   return `${prefix}:${hash}`;
 }
 
+function haversineExpr(latParam: string, lngParam: string, alias: string): string {
+  return `(
+    6371 * acos(
+      LEAST(1.0, GREATEST(-1.0,
+        cos(radians(${latParam})) * cos(radians(${alias}.lat)) *
+        cos(radians(${alias}.lng) - radians(${lngParam})) +
+        sin(radians(${latParam})) * sin(radians(${alias}.lat))
+      ))
+    )
+  )`;
+}
+
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
 export async function searchJobs(params: JobSearchParams) {
   const start = performance.now();
   const page = Math.max(1, params.page ?? 1);
@@ -61,23 +77,7 @@ export async function searchJobs(params: JobSearchParams) {
 
   const values: unknown[] = [];
   const conditions: string[] = [`j.status = 'OPEN'`, `j.workers_hired < j.workers_needed`];
-
-  const hasGeo = typeof params.lat === 'number' && typeof params.lng === 'number';
-  let distanceExpr = 'NULL::double precision';
-  if (hasGeo) {
-    values.push(params.lat, params.lng);
-    const latIdx = values.length - 1;
-    const lngIdx = values.length;
-    distanceExpr = `(
-      6371 * acos(
-        LEAST(1.0, GREATEST(-1.0,
-          cos(radians($${latIdx})) * cos(radians(j.lat)) *
-          cos(radians(j.lng) - radians($${lngIdx})) +
-          sin(radians($${latIdx})) * sin(radians(j.lat))
-        ))
-      )
-    )`;
-  }
+  const hasGeo = isFiniteNum(params.lat) && isFiniteNum(params.lng);
 
   let rankExpr = '0::real';
   if (params.q && params.q.trim().length > 0) {
@@ -99,12 +99,12 @@ export async function searchJobs(params: JobSearchParams) {
     conditions.push(`LOWER(j.city) = LOWER($${values.length})`);
   }
 
-  if (typeof params.minWage === 'number') {
+  if (isFiniteNum(params.minWage)) {
     values.push(params.minWage);
     conditions.push(`j.daily_wage >= $${values.length}`);
   }
 
-  if (typeof params.maxWage === 'number') {
+  if (isFiniteNum(params.maxWage)) {
     values.push(params.maxWage);
     conditions.push(`j.daily_wage <= $${values.length}`);
   }
@@ -113,12 +113,34 @@ export async function searchJobs(params: JobSearchParams) {
     conditions.push(`u.is_verified = TRUE`);
   }
 
-  if (hasGeo && typeof params.maxDistanceKm === 'number' && params.maxDistanceKm > 0) {
+  let distanceExpr = 'NULL::double precision';
+  let geoParamsBound = false;
+  if (hasGeo && isFiniteNum(params.maxDistanceKm) && params.maxDistanceKm > 0) {
+    values.push(params.lat, params.lng);
+    const latIdx = values.length - 1;
+    const lngIdx = values.length;
+    distanceExpr = haversineExpr(`$${latIdx}`, `$${lngIdx}`, 'j');
+    geoParamsBound = true;
     values.push(params.maxDistanceKm);
     conditions.push(`j.lat IS NOT NULL AND j.lng IS NOT NULL AND ${distanceExpr} <= $${values.length}`);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const countSql = `
+    SELECT COUNT(*)::int AS total
+    FROM jobs j
+    JOIN users u ON u.id = j.employer_id
+    ${whereClause}
+  `;
+
+  const countRes = await query<{ total: number }>(countSql, values);
+  const total = countRes.rows[0]?.total ?? 0;
+
+  if (hasGeo && !geoParamsBound) {
+    values.push(params.lat, params.lng);
+    distanceExpr = haversineExpr(`$${values.length - 1}`, `$${values.length}`, 'j');
+  }
 
   let orderBy = 'j.created_at DESC';
   if (params.sort === 'wage_desc') {
@@ -138,16 +160,6 @@ export async function searchJobs(params: JobSearchParams) {
       (SELECT a.status FROM applications a WHERE a.job_id = j.id AND a.worker_id = $${wIdx} LIMIT 1) AS my_application_status
     `;
   }
-
-  const countSql = `
-    SELECT COUNT(*)::int AS total
-    FROM jobs j
-    JOIN users u ON u.id = j.employer_id
-    ${whereClause}
-  `;
-
-  const countRes = await query<{ total: number }>(countSql, values);
-  const total = countRes.rows[0]?.total ?? 0;
 
   values.push(limit, offset);
   const limitIdx = values.length - 1;
@@ -198,23 +210,7 @@ export async function searchWorkers(params: WorkerSearchParams) {
 
   const values: unknown[] = [];
   const conditions: string[] = [`u.role = 'WORKER'`];
-
-  const hasGeo = typeof params.lat === 'number' && typeof params.lng === 'number';
-  let distanceExpr = 'NULL::double precision';
-  if (hasGeo) {
-    values.push(params.lat, params.lng);
-    const latIdx = values.length - 1;
-    const lngIdx = values.length;
-    distanceExpr = `(
-      6371 * acos(
-        LEAST(1.0, GREATEST(-1.0,
-          cos(radians($${latIdx})) * cos(radians(u.lat)) *
-          cos(radians(u.lng) - radians($${lngIdx})) +
-          sin(radians($${latIdx})) * sin(radians(u.lat))
-        ))
-      )
-    )`;
-  }
+  const hasGeo = isFiniteNum(params.lat) && isFiniteNum(params.lng);
 
   if (params.q && params.q.trim().length > 0) {
     values.push(params.q.trim());
@@ -234,7 +230,7 @@ export async function searchWorkers(params: WorkerSearchParams) {
     conditions.push(`LOWER(u.city) = LOWER($${values.length})`);
   }
 
-  if (typeof params.maxWage === 'number') {
+  if (isFiniteNum(params.maxWage)) {
     values.push(params.maxWage);
     conditions.push(`wp.daily_wage_min <= $${values.length}`);
   }
@@ -247,7 +243,14 @@ export async function searchWorkers(params: WorkerSearchParams) {
     conditions.push(`u.is_verified = TRUE`);
   }
 
-  if (hasGeo && typeof params.maxDistanceKm === 'number' && params.maxDistanceKm > 0) {
+  let distanceExpr = 'NULL::double precision';
+  let geoParamsBound = false;
+  if (hasGeo && isFiniteNum(params.maxDistanceKm) && params.maxDistanceKm > 0) {
+    values.push(params.lat, params.lng);
+    const latIdx = values.length - 1;
+    const lngIdx = values.length;
+    distanceExpr = haversineExpr(`$${latIdx}`, `$${lngIdx}`, 'u');
+    geoParamsBound = true;
     values.push(params.maxDistanceKm);
     conditions.push(`u.lat IS NOT NULL AND u.lng IS NOT NULL AND ${distanceExpr} <= $${values.length}`);
   }
@@ -261,6 +264,11 @@ export async function searchWorkers(params: WorkerSearchParams) {
      ${whereClause}`,
     values
   );
+
+  if (hasGeo && !geoParamsBound) {
+    values.push(params.lat, params.lng);
+    distanceExpr = haversineExpr(`$${values.length - 1}`, `$${values.length}`, 'u');
+  }
 
   values.push(limit, offset);
   const limitIdx = values.length - 1;
